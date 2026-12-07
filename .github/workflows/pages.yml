@@ -1,0 +1,61 @@
+name: Publish prototypes
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Check out prototypes
+        uses: actions/checkout@v4
+      - name: Configure Pages
+        uses: actions/configure-pages@v5
+      - name: Unpack prototypes
+        shell: python
+        run: |
+          import re
+          import stat
+          from pathlib import Path, PurePosixPath
+          from zipfile import ZipFile
+
+          projects = sorted(Path('.').glob('*.zip'))
+          if not projects:
+              raise SystemExit('Add at least one prototype ZIP at the repository root.')
+
+          for archive in projects:
+              slug = archive.stem
+              if not re.fullmatch(r'[a-z0-9]+(?:-[a-z0-9]+)*', slug):
+                  raise SystemExit(f'Use a lowercase, hyphen-separated name for {archive}.')
+
+              with ZipFile(archive) as project:
+                  if 'index.html' not in project.namelist():
+                      raise SystemExit(f'{archive} must contain index.html at its root.')
+                  for entry in project.infolist():
+                      path = PurePosixPath(entry.filename)
+                      if path.is_absolute() or '..' in path.parts or '\\' in entry.filename:
+                          raise SystemExit(f'Unsafe archive path in {archive}: {entry.filename}')
+                      if stat.S_ISLNK(entry.external_attr >> 16):
+                          raise SystemExit(f'Symlink in {archive}: {entry.filename}')
+                  project.extractall(Path('public') / slug)
+      - name: Upload Pages artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: public
+      - name: Deploy website
+        id: deployment
+        uses: actions/deploy-pages@v4
